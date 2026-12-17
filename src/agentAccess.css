@@ -1,0 +1,65 @@
+.agent-access {
+  overflow-wrap: anywhere;
+}
+.agent-access .device-section,
+.agent-access .device-grid {
+  min-width: 0;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.agent-access .device-section > p,
+.agent-access .device-card p,
+.agent-log p {
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+  line-height: 1.55;
+  margin: 0;
+}
+.agent-access h3 {
+  margin: 0.35rem 0;
+}
+.agent-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.agent-selection {
+  display: grid;
+  gap: 0.65rem;
+  max-height: 15rem;
+  overflow: auto;
+}
+.agent-selection label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0;
+}
+.agent-selection input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
+.agent-log {
+  padding: 1rem;
+  font-size: 0.88rem;
+}
+.agent-log summary {
+  cursor: pointer;
+}
+.agent-log p {
+  margin-top: 0.6rem;
+}
+.agent-log .button {
+  margin-top: 0.75rem;
+}
+.agent-access .notice {
+  margin: 1rem 0;
+}
+.agent-access .device-card {
+  align-content: start;
+}
+.agent-access .device-card input[readonly] {
+  font-family: monospace;
+  font-size: 0.8rem;
+}

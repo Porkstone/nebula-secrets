@@ -1,0 +1,9 @@
+{
+  "name": "Nebula Secrets",
+  "short_name": "Secrets",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/favicon-192.png", "type": "image/png", "sizes": "192x192" }
+  ]
+}

@@ -2,6 +2,7 @@ import {
   Archive,
   ArrowDownToLine,
   BadgeCheck,
+  Bot,
   Check,
   ChevronRight,
   CircleAlert,
@@ -81,6 +82,7 @@ import {
   type SecretType,
   type WebConfigEntry,
 } from "./lib/crypto";
+import { AgentAccess } from "./AgentAccess";
 import { formatWebConfigEntries } from "./lib/webConfig";
 
 type AppUser = {
@@ -1278,8 +1280,16 @@ function Dashboard({
   const access = useQuery(api.access.listMine, { deviceId });
   const touchDevice = useMutation(api.devices.touch);
   const [section, setSection] = useState<
-    "vault" | "projects" | "devices" | "admin" | "authentication" | "audit"
-  >("vault");
+    "vault" | "projects" | "devices" | "agents" | "admin" | "authentication" | "audit"
+  >(() => window.location.hash === "#agents" ? "agents" : "vault");
+  const agentRequests = useQuery(api.agents.pending, {});
+  useEffect(() => {
+    function showRequests() {
+      if (window.location.hash === "#agents") setSection("agents");
+    }
+    window.addEventListener("hashchange", showRequests);
+    return () => window.removeEventListener("hashchange", showRequests);
+  }, []);
   const [environment, setEnvironment] = useState<Environment>(() =>
     readStoredEnvironment(user._id),
   );
@@ -1344,6 +1354,16 @@ function Dashboard({
           >
             <Laptop size={18} /> Devices
           </button>
+          <button
+            className={section === "agents" ? "nav-item active" : "nav-item"}
+            onClick={() => {
+              setSection("agents");
+              setMobileNav(false);
+            }}
+          >
+            <Bot size={18} /> Agent access
+            {!!agentRequests?.length && <span className="count-badge">{agentRequests.length}</span>}
+          </button>
           {user.role !== "developer" && (
             <button
               className={section === "admin" ? "nav-item active" : "nav-item"}
@@ -1404,6 +1424,7 @@ function Dashboard({
                   ? "Projects"
                   : section === "devices"
                     ? "Device access"
+                    : section === "agents" ? "Agent access"
                     : section === "admin"
                       ? "Administration"
                       : section === "authentication"
@@ -1443,6 +1464,14 @@ function Dashboard({
           className="workspace-main"
           data-environment={section === "vault" ? environment : undefined}
         >
+          {section !== "agents" && !!agentRequests?.length && (
+            <div className="notice warning" role="status">
+              Agent access requested
+              <button onClick={() => setSection("agents")}>
+                Review requests ({agentRequests.length})
+              </button>
+            </div>
+          )}
           {section === "vault" && (
             <Vault
               user={user}
@@ -1455,6 +1484,9 @@ function Dashboard({
           {section === "projects" && <ProjectsArea user={user} />}
           {section === "devices" && (
             <DevicesArea user={user} users={users} deviceId={deviceId} />
+          )}
+          {section === "agents" && (
+            <AgentAccess deviceId={deviceId} pending={agentRequests ?? []} environments={allowedEnvironments} />
           )}
           {section === "admin" && user.role !== "developer" && (
             <AdminArea user={user} deviceId={deviceId} />

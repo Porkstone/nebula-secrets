@@ -82,6 +82,56 @@ The database stores only public provider configuration: provider ID, WorkOS Clie
 
 The current provider registry contains WorkOS only. Adding another provider requires extending the provider validator and registry, adding its trusted issuer/JWKS configuration to `convex/auth.config.ts`, implementing its frontend adapter, and adding provider-specific validation. The role and UI boundaries already reserve provider changes for System Administrators.
 
+## Agent access
+
+An approved browser can release one field of a shared credential to a paired MCP runtime. Each registration belongs to the user who creates it and covers one project and environment. Choose individual secrets or explicitly include all current and future supported secrets. The catalogue contains names, field types, versions and scope. Login passwords, API keys, introducer API keys, license keys and webhook secrets are supported. Local values, Web.Config, notes, attachments and other fields stay out of the delivery.
+
+### Configure the vault
+
+1. Set `NEBULA_ORIGIN` in Convex to the exact HTTPS vault origin, with no trailing slash. This sets the passkey relying party and allowed origin. For development use `http://localhost:5173` and configure the matching WorkOS origin and callback. The default numeric loopback hostname is unsuitable for passkeys.
+2. In an approved browser open **Agent access** and register a passkey. Each approving browser needs its own registration. A lost passkey can be retired by revoking that browser from Devices and enrolling a fresh browser.
+3. For optional Web Push, generate a VAPID key pair privately (`npx web-push generate-vapid-keys`). Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a mailto contact) in Convex. Enable notifications on each approving device. On iOS install the vault on the Home Screen first. The notification opens the vault and contains no credential names. The in-app queue works independently of push.
+4. Vercel runs `npm run vercel-build` to deploy Convex and build the UI. Configure a matching Convex deploy key as `CONVEX_DEPLOY_KEY` in Vercel. Keep private configuration out of `VITE_*` variables.
+
+### Pair a runtime
+
+Use Node 22.13+ with dependencies installed by `npm ci`. Run the following as the OS account that will own the MCP process, using a private directory outside the checkout.
+
+```sh
+mkdir -m 700 ~/.nebula-agent
+export NEBULA_KEY_FILE="$HOME/.nebula-agent/identity.pk8"
+npm run --silent agent -- init
+```
+
+This writes a new P-256 signing key exclusively and prints the public key. In **Register agent**, paste the public key, assign a recognizable label and machine, select a scope and choose a delivery mode. Copy the resulting agent ID. Pair a separate key for each runtime. The machine name is an operator label. Possession of the paired private key authenticates the runtime.
+
+Example stdio MCP configuration (replace the paths and deployment URL):
+
+```json
+{
+  "mcpServers": {
+    "nebula-secrets": {
+      "command": "npm",
+      "args": ["--prefix", "/absolute/path/to/nebula-secrets", "run", "--silent", "agent"],
+      "env": {
+        "NEBULA_KEY_FILE": "/absolute/private/path/identity.pk8",
+        "NEBULA_AGENT_ID": "registered-agent-id",
+        "NEBULA_CONVEX_URL": "https://your-deployment.convex.cloud"
+      }
+    }
+  }
+}
+```
+
+Call `list_secrets` or `describe_secret`, then `request_secret_access` with a secret ID and a brief non-sensitive reason. The reason appears in the owner's history. Review the agent, environment, field, version and proposed use in the vault. Use `get_request_status` and then `redeem_secret` in the same process, or `cancel_request`. One open request per agent expires after two minutes including redemption. A lost response after redemption requires a new approval.
+
+- **Credential file** gives the runtime one copy of the raw field. The tool returns a private temporary file path. Read it from the consuming program and delete it immediately. The runtime schedules cleanup after 60 seconds and on normal disconnect. Abrupt termination may leave a file behind. Same-account processes can read it. On Windows use a private account with restrictive directory ACLs. Rotate the underlying credential to invalidate copies.
+- **Jira issue** requires a trusted runtime. Set `NEBULA_JIRA_EMAIL` for its Atlassian account, select the Jira Cloud hostname when pairing and supply an issue key such as `OPS-42` with the request. This supports API tokens accepted by the site's Basic auth REST endpoint. The runtime reads that issue once, rejects redirects and returns summary, description and status. Treat returned content as untrusted. Run this process and its signing key in an isolated account if the model has shell access. The runtime receives the token, so anyone controlling its code or key could bypass its Jira restrictions.
+
+### Security and lifecycle
+
+Each request authorizes a fresh session signing key and RSA-OAEP recipient. A single-use server challenge binds WebAuthn user verification to the device and immutable request. The browser decrypts locally, seals the selected field with AES-GCM using the request ID as associated data, wraps the data key for the recipient, and signs the assertion and envelope with its registered device key. Convex verifies the proofs and rechecks access, version, device and expiry before release. Atomic redemption removes the encrypted delivery. Revoking the agent blocks future calls. Requests and outcomes remain in the owner's access history. A new passkey cannot replace a registered one on the same browser.
+
 ## Validate
 
 ```powershell
@@ -95,6 +145,7 @@ Tests cover authenticated bootstrap, anonymous-call rejection, invitation linkin
 
 ## Important directories
 
+- `agent/` — local stdio MCP server and credential consumer
 - `convex/` — schema, authenticated access controls, provider settings, devices, secrets, attachments, bootstrap, migrations, and audit functions
 - `src/lib/crypto.ts` — Web Crypto key management and client-side encryption
 - `src/App.tsx` — authenticated application screens and workflows
@@ -113,10 +164,10 @@ npx convex deploy
 
 Set `VITE_CONVEX_URL`, `VITE_WORKOS_CLIENT_ID`, and `VITE_WORKOS_REDIRECT_URI` in Vercel. Set `WORKOS_CLIENT_ID` and the optional bootstrap email on the production Convex deployment. Keep `WORKOS_API_KEY` and `CONVEX_DEPLOY_KEY` secret and never expose them through Vite variables.
 
-Alternatively, Vercel can deploy both parts during its build using a production `CONVEX_DEPLOY_KEY` and this build command:
+The checked-in Vercel build deploys both parts using the matching `CONVEX_DEPLOY_KEY` and this package script.
 
 ```text
-npx convex deploy --cmd 'npm run build' --cmd-url-env-var-name VITE_CONVEX_URL
+npm run vercel-build
 ```
 
 If Vercel has a Build Command override in **Settings > Build & Development Settings**, use the command above exactly (without `@` characters), or remove the override so the checked-in `vercel.json` is used. Production builds require `CONVEX_DEPLOY_KEY`, `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `VITE_WORKOS_CLIENT_ID`, and `VITE_WORKOS_REDIRECT_URI` in Vercel's Production environment scope. Preview builds require separately scoped Preview credentials and a Preview deploy key.
