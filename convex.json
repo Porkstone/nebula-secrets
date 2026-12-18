@@ -3,20 +3,13 @@
   "authKit": {
     "dev": {
       "configure": {
-        "redirectUris": ["http://127.0.0.1:5173/callback"],
-        "appHomepageUrl": "http://127.0.0.1:5173",
-        "corsOrigins": ["http://127.0.0.1:5173"]
+        "redirectUris": ["http://localhost:5173/callback", "http://127.0.0.1:5173/callback"],
+        "appHomepageUrl": "http://localhost:5173",
+        "corsOrigins": ["http://localhost:5173", "http://127.0.0.1:5173"]
       },
       "localEnvVars": {
         "VITE_WORKOS_CLIENT_ID": "${authEnv.WORKOS_CLIENT_ID}",
-        "VITE_WORKOS_REDIRECT_URI": "http://127.0.0.1:5173/callback"
-      }
-    },
-    "preview": {
-      "configure": {
-        "redirectUris": ["https://${buildEnv.VERCEL_BRANCH_URL}/callback"],
-        "appHomepageUrl": "https://${buildEnv.VERCEL_PROJECT_PRODUCTION_URL}",
-        "corsOrigins": ["https://${buildEnv.VERCEL_BRANCH_URL}"]
+        "VITE_WORKOS_REDIRECT_URI": "http://localhost:5173/callback"
       }
     },
     "prod": {

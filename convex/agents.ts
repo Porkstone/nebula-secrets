@@ -235,18 +235,18 @@ export const history = query({
   },
 });
 export const pending = query({
-  args: {},
-  returns: v.array(summary),
-  handler: async (ctx) => {
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(summary),
+  handler: async (ctx, args) => {
     const owner = await requireActor(ctx);
-    const rows = await ctx.db
+    const page = await ctx.db
       .query("agentRequests")
       .withIndex("by_owner_and_state", (q) =>
         q.eq("owner", owner._id).eq("state", "pending"),
       )
-      .order("desc")
-      .take(50);
-    return rows.map(summarize);
+      .order("asc")
+      .paginate(args.paginationOpts);
+    return { ...page, page: page.page.map(summarize) };
   },
 });
 

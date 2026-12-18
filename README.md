@@ -21,16 +21,17 @@ Every protected Convex function derives the current Nebula user from `ctx.auth.g
 
 Sensitive payloads are encrypted in the browser with AES-256-GCM. Each payload has a random data key wrapped by an environment key using AES-KW. Every browser generates its own RSA-OAEP encryption key and ECDSA approval-signing key. The non-exportable private keys remain in IndexedDB, while environment keys are stored as separate encrypted envelopes for each approved device.
 
-Convex stores ciphertext, wrapped keys, public keys, environment grants, provider metadata, and minimal audit metadata. It does not receive plaintext secret values, notes, filenames, file contents, or the WorkOS API key.
+Convex stores ciphertext, wrapped keys, public keys, environment grants, provider metadata, and minimal audit metadata. Vault values, notes, filenames and file contents stay encrypted. The backend uses a separate WorkOS API key from its deployment environment to verify user profiles.
 
 ## Configure WorkOS
 
-1. Create or select a WorkOS AuthKit application. For local development, allow the origin `http://127.0.0.1:5173`, set the redirect URI to `http://127.0.0.1:5173/callback`, and set the sign-in endpoint to `http://127.0.0.1:5173/login`.
-2. Make the WorkOS API key available only to the provisioning/deployment environment. Never use a `VITE_` prefix for it.
+1. Create or select a WorkOS AuthKit application. For local development, allow the origin `http://localhost:5173`, set the redirect URI to `http://localhost:5173/callback`, and set the sign-in endpoint to `http://localhost:5173/login`.
+2. Store the WorkOS API key in the Convex deployment environment. Never use a `VITE_` prefix for it.
 3. Configure the Convex deployment:
 
 ```powershell
 npx convex env set WORKOS_CLIENT_ID client_...
+npx convex env set WORKOS_API_KEY
 npx convex env set NEBULA_BOOTSTRAP_ADMIN_EMAIL administrator@example.com
 ```
 
@@ -38,10 +39,10 @@ npx convex env set NEBULA_BOOTSTRAP_ADMIN_EMAIL administrator@example.com
 
 ```text
 VITE_WORKOS_CLIENT_ID=client_...
-VITE_WORKOS_REDIRECT_URI=http://127.0.0.1:5173/callback
+VITE_WORKOS_REDIRECT_URI=http://localhost:5173/callback
 ```
 
-The checked-in `convex.json` includes Convex AuthKit provisioning settings for local, preview, and production deployments. `npx convex dev` can provision/update AuthKit when `WORKOS_API_KEY` is available to the command. For hosted deployments, set the public `VITE_WORKOS_*` variables in Vercel and keep `WORKOS_API_KEY` secret.
+The checked-in `convex.json` configures AuthKit for local and production deployments. Nestra-Provision manages branch callbacks and WorkOS Staging credentials for previews.
 
 ## Run locally
 
@@ -50,7 +51,7 @@ npm install
 npm run dev
 ```
 
-The combined Convex/Vite development command serves the app at [http://127.0.0.1:5173](http://127.0.0.1:5173). The first authenticated user must match `NEBULA_BOOTSTRAP_ADMIN_EMAIL` when that variable is set. That user initializes the vault as the first System Administrator and creates the browser-held encryption keys.
+The development command serves [http://localhost:5173](http://localhost:5173). Browser keys are origin-specific. If you enrolled on `127.0.0.1`, keep that browser profile and use the original origin to approve the localhost device before retiring the old one. The first authenticated user must match `NEBULA_BOOTSTRAP_ADMIN_EMAIL` when that variable is set. That user initializes the vault as the first System Administrator and creates the browser-held encryption keys.
 
 Additional users are invited by email from **Admin > Users & access**. On first sign-in, the exact normalized WorkOS email is linked to the invitation, after which the user enrolls a device key. A System Administrator configures provider metadata and performs staged verification from **Authentication**.
 
@@ -88,10 +89,10 @@ An approved browser can release one field of a shared credential to a paired MCP
 
 ### Configure the vault
 
-1. Set `NEBULA_ORIGIN` in Convex to the exact HTTPS vault origin, with no trailing slash. This sets the passkey relying party and allowed origin. For development use `http://localhost:5173` and configure the matching WorkOS origin and callback. The default numeric loopback hostname is unsuitable for passkeys.
+1. Set `NEBULA_ORIGIN` in Convex to the exact HTTPS vault origin, with no trailing slash. This sets the passkey relying party and allowed origin. For development use `http://localhost:5173` and configure the matching WorkOS origin and callback.
 2. In an approved browser open **Agent access** and register a passkey. Each approving browser needs its own registration. A lost passkey can be retired by revoking that browser from Devices and enrolling a fresh browser.
 3. For optional Web Push, generate a VAPID key pair privately (`npx web-push generate-vapid-keys`). Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a mailto contact) in Convex. Enable notifications on each approving device. On iOS install the vault on the Home Screen first. The notification opens the vault and contains no credential names. The in-app queue works independently of push.
-4. Vercel runs `npm run vercel-build` to deploy Convex and build the UI. Configure a matching Convex deploy key as `CONVEX_DEPLOY_KEY` in Vercel. Keep private configuration out of `VITE_*` variables.
+4. Choose **Prepare approval** to decrypt and seal the field locally. Agent delivery accepts a nonempty field up to 32 KiB (32,768 UTF-8 bytes). This limit leaves ordinary vault storage unchanged. **Approve with passkey** starts verification directly from your second click. Only a verified approval sends the sealed field to Convex. Preparing a different request replaces the previous challenge on that device.
 
 ### Pair a runtime
 
@@ -162,15 +163,15 @@ Deploy Convex separately with:
 npx convex deploy
 ```
 
-Set `VITE_CONVEX_URL`, `VITE_WORKOS_CLIENT_ID`, and `VITE_WORKOS_REDIRECT_URI` in Vercel. Set `WORKOS_CLIENT_ID` and the optional bootstrap email on the production Convex deployment. Keep `WORKOS_API_KEY` and `CONVEX_DEPLOY_KEY` secret and never expose them through Vite variables.
+The build command in `vercel.json` runs Convex deployment and injects the matching `VITE_CONVEX_URL` into the Vite build. The equivalent package script is `npm run vercel-build`. Create separate Convex deploy keys and add both as sensitive `CONVEX_DEPLOY_KEY` variables in Vercel, each scoped only to its matching environment. Keep the production key and URL out of Preview. Set `VITE_WORKOS_CLIENT_ID` and `VITE_WORKOS_REDIRECT_URI` for the corresponding frontend. Keep `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `NEBULA_ORIGIN` and the bootstrap email on the matching Convex deployment.
 
-The checked-in Vercel build deploys both parts using the matching `CONVEX_DEPLOY_KEY` and this package script.
+### Preview with Nestra-Provision
 
-```text
-npm run vercel-build
-```
-
-If Vercel has a Build Command override in **Settings > Build & Development Settings**, use the command above exactly (without `@` characters), or remove the override so the checked-in `vercel.json` is used. Production builds require `CONVEX_DEPLOY_KEY`, `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `VITE_WORKOS_CLIENT_ID`, and `VITE_WORKOS_REDIRECT_URI` in Vercel's Production environment scope. Preview builds require separately scoped Preview credentials and a Preview deploy key.
+1. Open the pushed branch checkout. Use `.env.example` as a template for an ignored `.env.local`. Set `CONVEX_DEPLOYMENT` to the intended team's existing dev deployment. Check the team before provisioning, especially if several projects share a name.
+2. Rescan the repository in Nestra-Provision and select the existing Vercel project. Use per-branch Convex previews, WorkOS Staging, the local origin `http://localhost:5173` and callback path `/callback`. Enter the Staging API key in Configure. Set `NEBULA_BOOTSTRAP_ADMIN_EMAIL` to the designated tester before first sign-in. Keep production credentials out of preview defaults.
+3. Run **Dry run**, check the targets, then **Provision Preview**. This sets the preview deploy key, Convex defaults, WorkOS redirect and CORS settings, and the branch-specific Vercel callback.
+4. On the resulting **branch preview deployment** in Convex, set `NEBULA_ORIGIN` to the stable branch URL without a trailing slash. Keep the dev origin on localhost. Use separate preview VAPID keys if testing push. Recheck these settings if the deployment is recreated.
+5. Open the branch alias, initialize the test vault, register a passkey and pair a test runtime using that preview's Convex URL. Start with a synthetic credential. Verify approval, single redemption, denial and expiry before using a real service.
 
 ## License
 

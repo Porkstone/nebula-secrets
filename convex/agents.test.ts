@@ -6,7 +6,9 @@ import {
   createHash,
   sign,
 } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { sendNotification } from "web-push";
+import { subscribeForPush } from "../src/lib/agentPush";
 import { encodeCBOR, type CBORType } from "@levischuck/tiny-cbor";
 import { convexTest } from "convex-test";
 import type { FunctionArgs } from "convex/server";
@@ -25,6 +27,12 @@ import {
 import type { Id } from "./_generated/dataModel";
 
 const modules = import.meta.glob("./**/*.ts");
+vi.mock("web-push", () => ({ sendNotification: vi.fn() }));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, mkdtemp: vi.fn(fs.mkdtemp) };
+});
+const firstPage = { paginationOpts: { numItems: 50, cursor: null } };
 const origin = "https://vault.example.test";
 const hash = (data: string | Buffer) =>
   createHash("sha256").update(data).digest();
@@ -32,6 +40,7 @@ const base64url = (data: Uint8Array) => Buffer.from(data).toString("base64url");
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 // Minimal software authenticator: real ES256 signatures and CBOR "none" attestation.
@@ -214,11 +223,15 @@ async function fixture(jiraSite?: string) {
       delivery,
     });
   }
-  async function approve(requestId: Id<"agentRequests">, negative = false) {
+  async function enroll() {
     const enrollment = await begin();
     await finish(enrollment, passkey.enroll(enrollment));
+    return enrollment;
+  }
+  async function approve(requestId: Id<"agentRequests">, negative = false) {
+    const enrollment = await enroll();
     const challenge = await begin(requestId);
-    const [request] = await owner.query(api.agents.pending, {});
+    const [request] = (await owner.query(api.agents.pending, firstPage)).page;
     const delivery = await sealField(
       requestId,
       request.recipient,
@@ -251,6 +264,8 @@ async function fixture(jiraSite?: string) {
     secretId,
     valueId,
     approve,
+    enroll,
+    begin,
     exchange,
     userId,
     deviceId,
@@ -312,6 +327,144 @@ test("metadata only, signed requests, passkey verification, atomic redemption an
   }
 }, 20000);
 
+test("shutdown drains a redemption paused during directory creation", async () => {
+  const { runtime, secretId, approve } = await fixture();
+  const { requestId } = await runtime.request(secretId, "Simulate disconnect");
+  await approve(requestId);
+  const fs =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  let onCreated!: (path: string) => void;
+  let resume!: () => void;
+  const created = new Promise<string>((resolve) => {
+    onCreated = resolve;
+  });
+  const release = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  vi.mocked(mkdtemp).mockImplementationOnce(async (prefix) => {
+    const directory = await fs.mkdtemp(prefix);
+    onCreated(directory);
+    await release;
+    return directory;
+  });
+  const redemption = runtime.update("redeem", requestId);
+  const directory = await created;
+  const cleanup = runtime.dispose();
+  resume();
+  await Promise.all([
+    cleanup,
+    expect(redemption).rejects.toThrow("shutting down"),
+  ]);
+  await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(runtime.list()).rejects.toThrow("shutting down");
+}, 20000);
+
+test("requests paginate oldest first and the challenge lasts until request expiry", async () => {
+  const { owner, runtime, secretId, enroll, begin, deviceId, t } =
+    await fixture();
+  const { requestId, expiresAt } = await runtime.request(secretId, "First");
+  await enroll();
+  await begin(requestId);
+  await t.run(async (ctx) => {
+    const device = await ctx.db
+      .query("agentDevices")
+      .withIndex("by_deviceId", (q) => q.eq("deviceId", deviceId))
+      .unique();
+    expect(device?.challengeExpires).toBe(expiresAt);
+    const row = await ctx.db.get("agentRequests", requestId);
+    const { _creationTime, _id, ...fields } = row!;
+    for (let i = 0; i < 50; i++)
+      await ctx.db.insert("agentRequests", { ...fields, reason: "Later " + i });
+  });
+  const first = await owner.query(api.agents.pending, firstPage);
+  expect(first.page).toHaveLength(50);
+  expect(first.page[0]._id).toBe(requestId);
+  const last = await owner.query(api.agents.pending, {
+    paginationOpts: { numItems: 50, cursor: first.continueCursor },
+  });
+  expect(last.page.map((r) => r.reason)).toEqual(["Later 49"]);
+  expect(last.isDone).toBe(true);
+}, 20000);
+
+test("push reaches the oldest of 51 devices and only clears permanent failures", async () => {
+  const { runtime, secretId, deviceId, owner, userId, enroll, t } =
+    await fixture();
+  const { requestId } = await runtime.request(secretId, "Check notifications");
+  await enroll();
+  const subscription = {
+    endpoint: "https://fcm.googleapis.com/old",
+    auth: "auth",
+    p256dh: "key",
+  };
+  const set = (auth: string) =>
+    owner.mutation(api.agentDevices.notifications, {
+      deviceId,
+      subscription: { ...subscription, auth },
+    });
+  await set("auth");
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 50; i++) {
+      const id = await ctx.db.insert("devices", {
+        userId,
+        label: "other",
+        publicEncryptionKeyJwk: "test",
+        status: "active",
+        requestedAt: Date.now(),
+      });
+      await ctx.db.insert("agentDevices", { owner: userId, deviceId: id });
+    }
+  });
+  const recipients = () =>
+    t.query(internal.agentDevices.recipients, { requestId });
+  expect(await recipients()).toHaveLength(1);
+  vi.stubEnv("VAPID_PUBLIC_KEY", "public");
+  vi.stubEnv("VAPID_PRIVATE_KEY", "private");
+  vi.stubEnv("VAPID_SUBJECT", "mailto:test@example.test");
+  const notify = () => t.action(internal.agentPush.notify, { requestId });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.mocked(sendNotification).mockRejectedValueOnce({ statusCode: 503 });
+  await notify();
+  expect(await recipients()).toHaveLength(1);
+  vi.mocked(sendNotification).mockImplementationOnce(async () => {
+    await set("replacement");
+    throw Object.assign(new Error("Gone"), { statusCode: 410 });
+  });
+  await notify();
+  expect((await recipients())[0].subscription.auth).toBe("replacement");
+  vi.mocked(sendNotification).mockRejectedValueOnce({ statusCode: 410 });
+  await notify();
+  expect(await recipients()).toEqual([]);
+}, 20000);
+
+test("reuses a matching browser subscription and replaces a rotated VAPID key", async () => {
+  const current = {
+    options: { applicationServerKey: new Uint8Array([255, 254]).buffer },
+    unsubscribe: vi.fn(async () => true),
+  };
+  const subscribe = vi.fn(async () => ({ endpoint: "new" }));
+  const manager = {
+    getSubscription: async () => current,
+    subscribe,
+  } as unknown as PushManager;
+  expect(await subscribeForPush(manager, "__4")).toBe(current);
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(current.unsubscribe).not.toHaveBeenCalled();
+  await subscribeForPush(manager, "AQI");
+  expect(current.unsubscribe).toHaveBeenCalledOnce();
+  expect(subscribe).toHaveBeenCalledWith({
+    userVisibleOnly: true,
+    applicationServerKey: "AQI",
+  });
+});
+
+test("agent field limits count UTF-8 bytes before starting an approval", async () => {
+  await expect(
+    sealField("request", "unused", "é".repeat(16384) + "a"),
+  ).rejects.toThrow("32 KiB");
+});
+
 test("a different vault member cannot approve, revoke or inspect another member's queue", async () => {
   const { owner, t, agentId, deviceId, runtime, secretId } = await fixture();
   const { requestId } = await runtime.request(
@@ -330,7 +483,7 @@ test("a different vault member cannot approve, revoke or inspect another member'
       updatedAt: Date.now(),
     }),
   );
-  expect(await other.query(api.agents.pending, {})).toEqual([]);
+  expect((await other.query(api.agents.pending, firstPage)).page).toEqual([]);
   await expect(
     other.action(api.agentPasskeys.begin, { deviceId, requestId }),
   ).rejects.toThrow();
@@ -340,7 +493,9 @@ test("a different vault member cannot approve, revoke or inspect another member'
   await expect(
     other.mutation(api.agents.revoke, { id: agentId }),
   ).rejects.toThrow();
-  expect(await owner.query(api.agents.pending, {})).toHaveLength(1);
+  expect((await owner.query(api.agents.pending, firstPage)).page).toHaveLength(
+    1,
+  );
   await runtime.update("cancel", requestId);
 }, 20000);
 

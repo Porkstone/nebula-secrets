@@ -29,6 +29,11 @@ export async function exportPublic(key: CryptoKey) {
 export class AgentRuntime {
   private sessions = new Map<string, Session>();
   private files = new Set<string>();
+  private writes = new Set<Promise<unknown>>();
+  private stopping = false;
+  private checkRunning() {
+    if (this.stopping) throw Error("Agent is shutting down.");
+  }
   constructor(
     private agentId: Id<"agents">,
     private identity: CryptoKey,
@@ -36,6 +41,7 @@ export class AgentRuntime {
     private jiraEmail?: string,
   ) {}
   private async send(message: Args["message"], signer = this.identity) {
+    this.checkRunning();
     const at = Date.now();
     const signature = encode64(
       await crypto.subtle.sign(
@@ -44,7 +50,15 @@ export class AgentRuntime {
         commandBytes(this.agentId, at, message),
       ),
     );
-    return this.exchange({ agentId: this.agentId, at, message, signature });
+    this.checkRunning();
+    const result = await this.exchange({
+      agentId: this.agentId,
+      at,
+      message,
+      signature,
+    });
+    this.checkRunning();
+    return result;
   }
   async list() {
     let cursor: string | null = null;
@@ -96,6 +110,7 @@ export class AgentRuntime {
     });
     if (!("requestId" in result)) throw Error("Unexpected response.");
     const { requestId, expiresAt, state } = result;
+    this.checkRunning();
     this.sessions.set(requestId, {
       signer: signer.privateKey,
       recipient: recipient.privateKey,
@@ -118,23 +133,37 @@ export class AgentRuntime {
     if (!delivery || op !== "redeem") return { requestId, state, expiresAt };
     const bytes = await openField(requestId, session.recipient, delivery);
     try {
+      this.checkRunning();
       if (session.site)
         return await this.readIssue(session.site, session.issue!, bytes);
-      const directory = await mkdtemp(join(tmpdir(), "nebula-"));
-      this.files.add(directory);
+      const write = this.writeCredential(bytes, state);
+      this.writes.add(write);
       try {
-        const path = join(directory, "credential");
-        await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
-        setTimeout(() => {
-          void this.remove(directory);
-        }, 60000).unref();
-        return { state, path, cleanupAt: Date.now() + 60000 };
-      } catch (error) {
-        await this.remove(directory);
-        throw error;
+        return await write;
+      } finally {
+        this.writes.delete(write);
       }
     } finally {
       bytes.fill(0);
+    }
+  }
+  private async writeCredential(bytes: Uint8Array, state: string) {
+    const directory = await mkdtemp(join(tmpdir(), "nebula-"));
+    this.files.add(directory);
+    try {
+      this.checkRunning();
+      const path = join(directory, "credential");
+      await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
+      this.checkRunning();
+      setTimeout(() => {
+        void this.remove(directory).catch(() =>
+          console.error("Credential cleanup failed."),
+        );
+      }, 60000).unref();
+      return { state, path, cleanupAt: Date.now() + 60000 };
+    } catch (error) {
+      await this.remove(directory);
+      throw error;
     }
   }
   private async readIssue(site: string, issue: string, value: Uint8Array) {
@@ -183,9 +212,13 @@ export class AgentRuntime {
     this.files.delete(directory);
   }
   async dispose() {
+    this.stopping = true;
     this.sessions.clear();
-    await Promise.all(
+    await Promise.allSettled(this.writes);
+    const results = await Promise.allSettled(
       [...this.files].map((directory) => this.remove(directory)),
     );
+    if (results.some((result) => result.status === "rejected"))
+      throw Error("Credential cleanup failed.");
   }
 }

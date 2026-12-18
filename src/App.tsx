@@ -50,6 +50,7 @@ import {
   useAction,
   useConvex,
   useMutation,
+  usePaginatedQuery,
   useQuery,
 } from "convex/react";
 import { useAuth } from "@workos-inc/authkit-react";
@@ -1282,7 +1283,9 @@ function Dashboard({
   const [section, setSection] = useState<
     "vault" | "projects" | "devices" | "agents" | "admin" | "authentication" | "audit"
   >(() => window.location.hash === "#agents" ? "agents" : "vault");
-  const agentRequests = useQuery(api.agents.pending, {});
+  const agentRequests = usePaginatedQuery(api.agents.pending, {}, { initialNumItems: 50 });
+  const pendingCount = agentRequests.results.length;
+  const pendingLabel = pendingCount + (agentRequests.status === "Exhausted" ? "" : "+");
   useEffect(() => {
     function showRequests() {
       if (window.location.hash === "#agents") setSection("agents");
@@ -1362,7 +1365,7 @@ function Dashboard({
             }}
           >
             <Bot size={18} /> Agent access
-            {!!agentRequests?.length && <span className="count-badge">{agentRequests.length}</span>}
+            {!!pendingCount && <span className="count-badge">{pendingLabel}</span>}
           </button>
           {user.role !== "developer" && (
             <button
@@ -1464,11 +1467,11 @@ function Dashboard({
           className="workspace-main"
           data-environment={section === "vault" ? environment : undefined}
         >
-          {section !== "agents" && !!agentRequests?.length && (
+          {section !== "agents" && !!pendingCount && (
             <div className="notice warning" role="status">
               Agent access requested
               <button onClick={() => setSection("agents")}>
-                Review requests ({agentRequests.length})
+                Review requests ({pendingLabel})
               </button>
             </div>
           )}
@@ -1486,7 +1489,7 @@ function Dashboard({
             <DevicesArea user={user} users={users} deviceId={deviceId} />
           )}
           {section === "agents" && (
-            <AgentAccess deviceId={deviceId} pending={agentRequests ?? []} environments={allowedEnvironments} />
+            <AgentAccess key={deviceId} deviceId={deviceId} queue={agentRequests} environments={allowedEnvironments} />
           )}
           {section === "admin" && user.role !== "developer" && (
             <AdminArea user={user} deviceId={deviceId} />

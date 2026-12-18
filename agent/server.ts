@@ -122,11 +122,19 @@ for (const [name, op, description] of [
     ({ requestId }) => run(() => runtime.update(op, requestId)),
   );
 }
-server.server.onclose = () => {
-  void runtime.dispose();
-};
-for (const signal of ["SIGINT", "SIGTERM"])
-  process.once(signal, () => {
-    void runtime.dispose().finally(() => process.exit(0));
-  });
+let shutdownStarted = false;
+function shutdown() {
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  void runtime.dispose().then(
+    () => process.exit(0),
+    () => {
+      console.error("Credential cleanup failed.");
+      process.exit(1);
+    },
+  );
+}
+server.server.onclose = shutdown;
+process.stdin.once("end", shutdown);
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, shutdown);
 await server.connect(new StdioServerTransport());

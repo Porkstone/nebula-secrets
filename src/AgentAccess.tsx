@@ -31,6 +31,7 @@ import {
   signatureAlgorithm,
   type Delivery,
 } from "./lib/agentProtocol";
+import { subscribeForPush } from "./lib/agentPush";
 import "./agentAccess.css";
 
 type RequestRow = Omit<Doc<"agentRequests">, "delivery">;
@@ -49,7 +50,7 @@ function agentField(payload: SecretPayload, field: string) {
   }
 }
 
-function useApproval(deviceId: DeviceId) {
+function usePreparePasskey(deviceId: DeviceId) {
   const convex = useConvex();
   const begin = useAction(api.agentPasskeys.begin);
   const finish = useAction(api.agentPasskeys.finish);
@@ -57,17 +58,8 @@ function useApproval(deviceId: DeviceId) {
     const device = await getDeviceKey(deviceId);
     if (!device) throw Error("This browser needs its registered signing key.");
     const target = { deviceId, requestId: request?._id };
-    const options = JSON.parse(await begin(target)) as
-      | PublicKeyCredentialCreationOptionsJSON
-      | PublicKeyCredentialRequestOptionsJSON;
     let delivery: Delivery | undefined;
-    let response: string;
     if (request) {
-      response = JSON.stringify(
-        await startAuthentication({
-          optionsJSON: options,
-        }),
-      );
       const environment = request.environment;
       const [envelope, row] = await Promise.all([
         convex.query(api.access.getKeyEnvelope, { environment, deviceId }),
@@ -93,21 +85,28 @@ function useApproval(deviceId: DeviceId) {
       if (!value)
         throw Error("This credential has no value for the requested field.");
       delivery = await sealField(request._id, request.recipient, value);
-    } else {
-      response = JSON.stringify(
-        await startRegistration({
-          optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
-        }),
-      );
     }
-    const signature = encode64(
-      await crypto.subtle.sign(
-        signatureAlgorithm,
-        device.signingPrivateKey,
-        approvalBytes(deviceId, options.challenge, response, delivery),
-      ),
-    );
-    await finish({ ...target, response, delivery, signature });
+    const options = JSON.parse(await begin(target)) as
+      | PublicKeyCredentialCreationOptionsJSON
+      | PublicKeyCredentialRequestOptionsJSON;
+    // Start WebAuthn synchronously from the second click, including on older Safari.
+    return async () => {
+      const response = JSON.stringify(
+        request
+          ? await startAuthentication({ optionsJSON: options })
+          : await startRegistration({
+              optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
+            }),
+      );
+      const signature = encode64(
+        await crypto.subtle.sign(
+          signatureAlgorithm,
+          device.signingPrivateKey,
+          approvalBytes(deviceId, options.challenge, response, delivery),
+        ),
+      );
+      await finish({ ...target, response, delivery, signature });
+    };
   };
 }
 
@@ -305,13 +304,14 @@ function PairAgent({
 
 export function AgentAccess({
   deviceId,
-  pending,
+  queue,
   environments,
 }: {
   deviceId: DeviceId;
-  pending: RequestRow[];
+  queue: ReturnType<typeof usePaginatedQuery<typeof api.agents.pending>>;
   environments: Environment[];
 }) {
+  const pending = queue.results;
   const settings = useQuery(api.agentDevices.settings, { deviceId });
   const agents = usePaginatedQuery(
     api.agents.mine,
@@ -324,7 +324,21 @@ export function AgentAccess({
     {},
     { initialNumItems: 20 },
   );
-  const approve = useApproval(deviceId);
+  const prepare = usePreparePasskey(deviceId);
+  // The server allows one outstanding challenge per device.
+  const [ready, setReady] = useState<{
+    requestId?: RequestRow["_id"];
+    expiresAt: number;
+    confirm: () => Promise<void>;
+  }>();
+  useEffect(() => {
+    if (!ready) return;
+    const removed =
+      ready.requestId && !pending.some((row) => row._id === ready.requestId);
+    const delay = removed ? 0 : ready.expiresAt - Date.now();
+    const timer = setTimeout(() => setReady(undefined), Math.max(0, delay));
+    return () => clearTimeout(timer);
+  }, [ready, pending]);
   const notifications = useMutation(api.agentDevices.notifications);
   const revoke = useMutation(api.agents.revoke);
   const deny = useMutation(api.agents.deny);
@@ -352,6 +366,22 @@ export function AgentAccess({
       setBusy(false);
     }
   }
+  function passkey(request?: RequestRow) {
+    setReady(undefined);
+    if (
+      ready &&
+      ready.requestId === request?._id &&
+      ready.expiresAt > Date.now()
+    ) {
+      void run(ready.confirm);
+    } else {
+      void run(async () => {
+        const expiresAt = request?.expiresAt ?? Date.now() + 75000;
+        const confirm = await prepare(request);
+        setReady({ requestId: request?._id, expiresAt, confirm });
+      });
+    }
+  }
   async function togglePush() {
     if (settings?.notifications) {
       await notifications({ deviceId, subscription: null });
@@ -367,10 +397,7 @@ export function AgentAccess({
       throw Error("Enable notifications in browser settings.");
     await navigator.serviceWorker.register("/agent-notifications.js");
     const worker = await navigator.serviceWorker.ready;
-    const sub = await worker.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: settings.pushKey,
-    });
+    const sub = await subscribeForPush(worker.pushManager, settings.pushKey);
     const { keys } = sub.toJSON();
     if (!keys) throw Error("Subscription unavailable.");
     await notifications({
@@ -398,10 +425,12 @@ export function AgentAccess({
             <button
               className="button"
               disabled={busy || !configured}
-              onClick={() => void run(() => approve())}
+              onClick={() => passkey()}
             >
               <Fingerprint size={16} />
-              Register passkey
+              {ready && !ready.requestId
+                ? "Confirm registration"
+                : "Register passkey"}
             </button>
           )}
           {settings?.enrolled && settings.pushKey && (
@@ -443,9 +472,20 @@ export function AgentAccess({
       <section className="device-section">
         <div className="section-title-row">
           <h2>Pending requests</h2>
-          <span className="count-badge">{pending.length}</span>
+          <span className="count-badge">
+            {queue.status === "LoadingFirstPage" ? "…" : pending.length}
+            {queue.status !== "LoadingFirstPage" &&
+              queue.status !== "Exhausted" &&
+              "+"}
+          </span>
         </div>
-        {!pending.length && <p role="status">No requests awaiting approval.</p>}
+        {!pending.length && (
+          <p role="status">
+            {queue.status === "LoadingFirstPage"
+              ? "Loading requests…"
+              : "No requests awaiting approval."}
+          </p>
+        )}
         <div className="device-grid">
           {pending.map((r) => (
             <article className="panel device-card pending" key={r._id}>
@@ -492,10 +532,12 @@ export function AgentAccess({
                     !settings?.enrolled ||
                     now >= r.expiresAt
                   }
-                  onClick={() => void run(() => approve(r))}
+                  onClick={() => passkey(r)}
                 >
                   <Fingerprint size={16} />
-                  Approve with passkey
+                  {ready?.requestId === r._id
+                    ? "Approve with passkey"
+                    : "Prepare approval"}
                 </button>
                 <button
                   className="button"
@@ -508,6 +550,11 @@ export function AgentAccess({
             </article>
           ))}
         </div>
+        {queue.status === "CanLoadMore" && (
+          <button className="button" onClick={() => queue.loadMore(50)}>
+            More pending requests
+          </button>
+        )}
       </section>
       <section className="device-section">
         <div className="section-title-row">

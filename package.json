@@ -5,9 +5,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "convex dev --start \"vite --host 127.0.0.1 --open\"",
+    "dev": "convex dev --start \"vite --host localhost --open\"",
     "build": "tsc -b && vite build",
-    "vercel-build": "convex deploy --cmd 'npm run build' --cmd-url-env-var-name VITE_CONVEX_URL",
+    "vercel-build": "convex deploy --cmd \"npm run build\" --cmd-url-env-var-name VITE_CONVEX_URL",
     "agent": "tsx agent/server.ts",
     "lint": "tsc && eslint .  --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",

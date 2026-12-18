@@ -21,6 +21,7 @@ import type * as bootstrap from "../bootstrap.js";
 import type * as devices from "../devices.js";
 import type * as devtools from "../devtools.js";
 import type * as lib_access from "../lib/access.js";
+import type * as lib_optionalEnv from "../lib/optionalEnv.js";
 import type * as lib_projects from "../lib/projects.js";
 import type * as migrations from "../migrations.js";
 import type * as projects from "../projects.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   devices: typeof devices;
   devtools: typeof devtools;
   "lib/access": typeof lib_access;
+  "lib/optionalEnv": typeof lib_optionalEnv;
   "lib/projects": typeof lib_projects;
   migrations: typeof migrations;
   projects: typeof projects;

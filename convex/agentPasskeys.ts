@@ -9,7 +9,8 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { v } from "convex/values";
-import { action, env } from "./_generated/server";
+import { action } from "./_generated/server";
+import { optionalEnv } from "./lib/optionalEnv";
 import { internal } from "./_generated/api";
 import { delivery } from "./agentModel";
 import {
@@ -20,7 +21,7 @@ import {
 } from "../src/lib/agentProtocol";
 
 function relyingParty() {
-  const origin = env.NEBULA_ORIGIN;
+  const origin = optionalEnv("NEBULA_ORIGIN");
   if (!origin) throw Error("Configure NEBULA_ORIGIN.");
   const url = new URL(origin);
   if (

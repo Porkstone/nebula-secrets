@@ -4,11 +4,11 @@ import {
   internalQuery,
   mutation,
   internalMutation,
-  env,
   type QueryCtx,
 } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireActor, appendAudit } from "./lib/access";
+import { optionalEnv } from "./lib/optionalEnv";
 import { credential, delivery, subscription } from "./agentModel";
 import { currentValue } from "./agents";
 import { encryptedPayloadValidator, secretTypeValidator } from "./validators";
@@ -75,9 +75,11 @@ export const settings = query({
       enrolled: !!record?.credential,
       notifications: !!record?.subscription,
       pushKey:
-        (env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT && env.VAPID_PUBLIC_KEY) ||
+        (optionalEnv("VAPID_PRIVATE_KEY") &&
+          optionalEnv("VAPID_SUBJECT") &&
+          optionalEnv("VAPID_PUBLIC_KEY")) ||
         null,
-      origin: env.NEBULA_ORIGIN ?? null,
+      origin: optionalEnv("NEBULA_ORIGIN") ?? null,
     };
   },
 });
@@ -89,15 +91,17 @@ export const start = internalMutation({
   }),
   handler: async (ctx, { deviceId, requestId, challenge }) => {
     const { actor, record } = await context(ctx, deviceId);
+    let challengeExpires = Date.now() + 90000;
     if (requestId) {
       if (!record?.credential) throw Error("Register a passkey first.");
       const { request } = await pending(ctx, requestId, actor._id);
       if (request.expiresAt <= Date.now()) throw Error("Expired request.");
+      challengeExpires = request.expiresAt;
     } else if (record?.credential) throw Error("Passkey already registered.");
     const fields = {
       challenge,
       requestId,
-      challengeExpires: Date.now() + 90000,
+      challengeExpires,
     };
     if (record) await ctx.db.patch("agentDevices", record._id, fields);
     else
@@ -211,23 +215,38 @@ export const notifications = mutation({
 });
 export const recipients = internalQuery({
   args: { requestId: v.id("agentRequests") },
-  returns: v.array(subscription),
+  returns: v.array(v.object({ id: v.id("agentDevices"), subscription })),
   handler: async (ctx, { requestId }) => {
     const request = await ctx.db.get("agentRequests", requestId);
     if (request?.state !== "pending") return [];
     const entries = await ctx.db
       .query("agentDevices")
       .withIndex("by_owner", (q) => q.eq("owner", request.owner))
-      .order("desc")
-      .take(50);
+      // Existing owners may have enrolled one device beyond the 50-device limit.
+      .take(51);
     const result = [];
     for (const entry of entries) {
       if (
         entry.subscription &&
         (await ctx.db.get("devices", entry.deviceId))?.status === "active"
       )
-        result.push(entry.subscription);
+        result.push({ id: entry._id, subscription: entry.subscription });
     }
     return result;
+  },
+});
+
+export const clearRejectedSubscription = internalMutation({
+  args: { id: v.id("agentDevices"), subscription },
+  returns: v.null(),
+  handler: async (ctx, { id, subscription: failed }) => {
+    const current = (await ctx.db.get("agentDevices", id))?.subscription;
+    if (
+      current?.endpoint === failed.endpoint &&
+      current.auth === failed.auth &&
+      current.p256dh === failed.p256dh
+    )
+      await ctx.db.patch("agentDevices", id, { subscription: undefined });
+    return null;
   },
 });
