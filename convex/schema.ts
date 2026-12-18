@@ -1,5 +1,12 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import {
+  agentFields,
+  requestFields,
+  credential,
+  delivery,
+  subscription,
+} from "./agentModel";
 
 const environment = v.union(
   v.literal("local"),
@@ -17,6 +24,26 @@ const encryptedPayload = v.object({
 });
 
 export default defineSchema({
+  agents: defineTable(agentFields).index("by_owner", ["owner"]),
+  agentRequests: defineTable({
+    ...requestFields,
+    delivery: v.optional(delivery),
+  })
+    .index("by_owner", ["owner"])
+    .index("by_owner_and_state", ["owner", "state"])
+    .index("by_agentId", ["agentId"])
+    .index("by_agentId_and_sessionKey", ["agentId", "sessionKey"]),
+  agentDevices: defineTable({
+    deviceId: v.id("devices"),
+    owner: v.id("users"),
+    credential: v.optional(credential),
+    challenge: v.optional(v.string()),
+    challengeExpires: v.optional(v.number()),
+    requestId: v.optional(v.id("agentRequests")),
+    subscription: v.optional(subscription),
+  })
+    .index("by_deviceId", ["deviceId"])
+    .index("by_owner", ["owner"]),
   users: defineTable({
     displayName: v.string(),
     email: v.string(),

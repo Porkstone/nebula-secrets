@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { action, env, type ActionCtx } from "./_generated/server";
+import { action, type ActionCtx } from "./_generated/server";
+import { optionalEnv } from "./lib/optionalEnv";
 import { isWorkosIssuer } from "./lib/access";
 import { environmentValidator } from "./validators";
 
@@ -30,7 +31,8 @@ async function resolveVerifiedWorkosIdentity(
       "The configured authentication provider is not supported.",
     );
   }
-  if (!env.WORKOS_API_KEY) {
+  const apiKey = optionalEnv("WORKOS_API_KEY");
+  if (!apiKey) {
     workosError(
       "WORKOS_API_KEY_MISSING",
       "The WorkOS API key is not configured on this Convex deployment.",
@@ -43,7 +45,7 @@ async function resolveVerifiedWorkosIdentity(
       `https://api.workos.com/user_management/users/${encodeURIComponent(identity.subject)}`,
       {
         headers: {
-          Authorization: `Bearer ${env.WORKOS_API_KEY}`,
+          Authorization: `Bearer ${apiKey}`,
         },
       },
     );

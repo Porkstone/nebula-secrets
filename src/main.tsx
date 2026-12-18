@@ -5,10 +5,11 @@ import { ConvexProviderWithAuthKit } from "@convex-dev/workos";
 import { AuthKitProvider, useAuth } from "@workos-inc/authkit-react";
 import "./index.css";
 import App, { ParticleField, ThemeToggle } from "./App.tsx";
+import { currentWorkosRedirect } from "./lib/workosRedirect";
 
 const convexUrl = import.meta.env.VITE_CONVEX_URL;
 const workosClientId = import.meta.env.VITE_WORKOS_CLIENT_ID;
-const workosRedirectUri = import.meta.env.VITE_WORKOS_REDIRECT_URI;
+const workosRedirectUri = currentWorkosRedirect();
 
 export function MissingAuthenticationConfiguration() {
   return (

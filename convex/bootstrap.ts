@@ -1,4 +1,5 @@
-import { env, internalMutation, query } from "./_generated/server";
+import { internalMutation, query } from "./_generated/server";
+import { optionalEnv } from "./lib/optionalEnv";
 import { ConvexError, v } from "convex/values";
 import {
   environmentValidator,
@@ -50,8 +51,9 @@ export const initializeVerifiedWorkos = internalMutation({
       );
     }
     const email = normalizeEmail(args.email);
-    const requiredBootstrapEmail = env.NEBULA_BOOTSTRAP_ADMIN_EMAIL
-      ? normalizeEmail(env.NEBULA_BOOTSTRAP_ADMIN_EMAIL)
+    const bootstrapEmail = optionalEnv("NEBULA_BOOTSTRAP_ADMIN_EMAIL");
+    const requiredBootstrapEmail = bootstrapEmail
+      ? normalizeEmail(bootstrapEmail)
       : null;
     if (requiredBootstrapEmail && email !== requiredBootstrapEmail) {
       bootstrapError(

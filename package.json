@@ -5,28 +5,37 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "convex dev --start \"vite --host 127.0.0.1 --open\"",
+    "dev": "convex dev --start \"vite --host localhost --open\"",
     "build": "tsc -b && vite build",
+    "vercel-build": "convex deploy --cmd \"npm run build\" --cmd-url-env-var-name VITE_CONVEX_URL",
+    "agent": "tsx agent/server.ts",
     "lint": "tsc && eslint .  --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "test": "vitest run"
   },
   "dependencies": {
     "@convex-dev/workos": "^0.0.3",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "@workos-inc/authkit-react": "^0.16.1",
     "convex": "^1.42.3",
     "lucide-react": "^1.25.0",
     "react": "^19.2.5",
-    "react-dom": "^19.2.5"
+    "react-dom": "^19.2.5",
+    "web-push": "^4.0.0",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@convex-dev/eslint-plugin": "^2.0.0",
     "@edge-runtime/vm": "^5.0.0",
     "@eslint/js": "^9.39.4",
+    "@levischuck/tiny-cbor": "^0.2.13",
     "@tailwindcss/vite": "^4.2.2",
     "@types/node": "^24.12.2",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
+    "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^6.0.2",
     "convex-test": "^0.0.54",
     "eslint": "^9.39.4",
@@ -35,9 +44,10 @@
     "globals": "^17.5.0",
     "prettier": "^3.8.3",
     "tailwindcss": "^4.2.2",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.58.2",
-    "vite": "^8.3.5",
+    "vite": "^8.3.7",
     "vitest": "^4.1.12"
   },
   "overrides": {

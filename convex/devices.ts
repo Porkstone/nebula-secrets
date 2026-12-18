@@ -396,7 +396,7 @@ export const requestEnrollment = mutation({
       });
       await copyLegacyEnvelopes(ctx, actor._id, legacyDeviceId, actor._id);
     }
-    if (devices.length > MAX_DEVICES_PER_USER) {
+    if (devices.length >= MAX_DEVICES_PER_USER) {
       throw new Error("This user has reached the device limit.");
     }
     if (

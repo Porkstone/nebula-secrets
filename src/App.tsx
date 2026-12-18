@@ -2,6 +2,7 @@ import {
   Archive,
   ArrowDownToLine,
   BadgeCheck,
+  Bot,
   Check,
   ChevronRight,
   CircleAlert,
@@ -49,6 +50,7 @@ import {
   useAction,
   useConvex,
   useMutation,
+  usePaginatedQuery,
   useQuery,
 } from "convex/react";
 import { useAuth } from "@workos-inc/authkit-react";
@@ -81,7 +83,9 @@ import {
   type SecretType,
   type WebConfigEntry,
 } from "./lib/crypto";
+import { AgentAccess } from "./AgentAccess";
 import { formatWebConfigEntries } from "./lib/webConfig";
+import { currentWorkosRedirect } from "./lib/workosRedirect";
 
 type AppUser = {
   _id: Id<"users">;
@@ -1278,8 +1282,18 @@ function Dashboard({
   const access = useQuery(api.access.listMine, { deviceId });
   const touchDevice = useMutation(api.devices.touch);
   const [section, setSection] = useState<
-    "vault" | "projects" | "devices" | "admin" | "authentication" | "audit"
-  >("vault");
+    "vault" | "projects" | "devices" | "agents" | "admin" | "authentication" | "audit"
+  >(() => window.location.hash === "#agents" ? "agents" : "vault");
+  const agentRequests = usePaginatedQuery(api.agents.pending, {}, { initialNumItems: 50 });
+  const pendingCount = agentRequests.results.length;
+  const pendingLabel = pendingCount + (agentRequests.status === "Exhausted" ? "" : "+");
+  useEffect(() => {
+    function showRequests() {
+      if (window.location.hash === "#agents") setSection("agents");
+    }
+    window.addEventListener("hashchange", showRequests);
+    return () => window.removeEventListener("hashchange", showRequests);
+  }, []);
   const [environment, setEnvironment] = useState<Environment>(() =>
     readStoredEnvironment(user._id),
   );
@@ -1344,6 +1358,16 @@ function Dashboard({
           >
             <Laptop size={18} /> Devices
           </button>
+          <button
+            className={section === "agents" ? "nav-item active" : "nav-item"}
+            onClick={() => {
+              setSection("agents");
+              setMobileNav(false);
+            }}
+          >
+            <Bot size={18} /> Agent access
+            {!!pendingCount && <span className="count-badge">{pendingLabel}</span>}
+          </button>
           {user.role !== "developer" && (
             <button
               className={section === "admin" ? "nav-item active" : "nav-item"}
@@ -1404,6 +1428,7 @@ function Dashboard({
                   ? "Projects"
                   : section === "devices"
                     ? "Device access"
+                    : section === "agents" ? "Agent access"
                     : section === "admin"
                       ? "Administration"
                       : section === "authentication"
@@ -1443,6 +1468,14 @@ function Dashboard({
           className="workspace-main"
           data-environment={section === "vault" ? environment : undefined}
         >
+          {section !== "agents" && !!pendingCount && (
+            <div className="notice warning" role="status">
+              Agent access requested
+              <button onClick={() => setSection("agents")}>
+                Review requests ({pendingLabel})
+              </button>
+            </div>
+          )}
           {section === "vault" && (
             <Vault
               user={user}
@@ -1455,6 +1488,9 @@ function Dashboard({
           {section === "projects" && <ProjectsArea user={user} />}
           {section === "devices" && (
             <DevicesArea user={user} users={users} deviceId={deviceId} />
+          )}
+          {section === "agents" && (
+            <AgentAccess key={deviceId} deviceId={deviceId} queue={agentRequests} environments={allowedEnvironments} />
           )}
           {section === "admin" && user.role !== "developer" && (
             <AdminArea user={user} deviceId={deviceId} />
@@ -3272,8 +3308,8 @@ function AuthenticationAdmin() {
   const redirectUri =
     draft?.redirectUri ??
     configuration?.redirectUri ??
-    import.meta.env.VITE_WORKOS_REDIRECT_URI ??
-    "http://127.0.0.1:5173/callback";
+    currentWorkosRedirect() ??
+    "http://localhost:5173/callback";
   const domains =
     draft?.domains ?? configuration?.allowedEmailDomains.join("\n") ?? "";
 

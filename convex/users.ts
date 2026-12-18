@@ -1,4 +1,5 @@
-import { env, internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
+import { optionalEnv } from "./lib/optionalEnv";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import {
@@ -96,8 +97,9 @@ export const linkVerifiedWorkosIdentity = internalMutation({
       .withIndex("by_email", (q) => q.eq("email", email))
       .unique();
 
-    const bootstrapEmail = env.NEBULA_BOOTSTRAP_ADMIN_EMAIL
-      ? normalizeEmail(env.NEBULA_BOOTSTRAP_ADMIN_EMAIL)
+    const configuredEmail = optionalEnv("NEBULA_BOOTSTRAP_ADMIN_EMAIL");
+    const bootstrapEmail = configuredEmail
+      ? normalizeEmail(configuredEmail)
       : null;
     if (!target && bootstrapEmail === email) {
       const existingSystemAdministrator = await ctx.db
