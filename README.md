@@ -51,7 +51,15 @@ npm install
 npm run dev
 ```
 
-The development command serves [http://localhost:5173](http://localhost:5173). Browser keys are origin-specific. If you enrolled on `127.0.0.1`, keep that browser profile and use the original origin to approve the localhost device before retiring the old one. The first authenticated user must match `NEBULA_BOOTSTRAP_ADMIN_EMAIL` when that variable is set. That user initializes the vault as the first System Administrator and creates the browser-held encryption keys.
+The development command serves [http://localhost:5173](http://localhost:5173). The first authenticated user must match `NEBULA_BOOTSTRAP_ADMIN_EMAIL` when that variable is set. That user initializes the vault as the first System Administrator and creates the browser-held encryption keys.
+
+### Moving an enrolled browser from 127.0.0.1 to localhost
+
+Browser keys are specific to each origin. Keep the old browser profile and its site data until the new device can unlock the vault.
+
+1. In WorkOS Staging, allow both `http://127.0.0.1:5173` and `http://localhost:5173` as CORS origins and register each origin with `/callback` appended as a redirect URI. Both are listed in `convex.json`. With either standard local callback configured, the development app returns to the origin where sign-in began.
+2. Keep `npm run dev` running. Open [http://127.0.0.1:5173](http://127.0.0.1:5173) in the enrolled profile. If localhost listens only on IPv6 and the old address is unreachable, run `npx vite --host 127.0.0.1 --port 5173 --strictPort` in a second terminal in the same checkout. Both tabs must use the same Convex deployment.
+3. Sign in on both origins with the same account. Request access on localhost. On the old origin, open **Devices**, compare the verification code and approve the new device. Confirm that localhost can unlock the vault before retiring the old device. Use localhost for passkey registration.
 
 Additional users are invited by email from **Admin > Users & access**. On first sign-in, the exact normalized WorkOS email is linked to the invitation, after which the user enrolls a device key. A System Administrator configures provider metadata and performs staged verification from **Authentication**.
 

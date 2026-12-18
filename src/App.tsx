@@ -85,6 +85,7 @@ import {
 } from "./lib/crypto";
 import { AgentAccess } from "./AgentAccess";
 import { formatWebConfigEntries } from "./lib/webConfig";
+import { currentWorkosRedirect } from "./lib/workosRedirect";
 
 type AppUser = {
   _id: Id<"users">;
@@ -3307,8 +3308,8 @@ function AuthenticationAdmin() {
   const redirectUri =
     draft?.redirectUri ??
     configuration?.redirectUri ??
-    import.meta.env.VITE_WORKOS_REDIRECT_URI ??
-    "http://127.0.0.1:5173/callback";
+    currentWorkosRedirect() ??
+    "http://localhost:5173/callback";
   const domains =
     draft?.domains ?? configuration?.allowedEmailDomains.join("\n") ?? "";
 
